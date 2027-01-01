@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Momentum — Habit Tracker</title>
-<meta name="description" content="Premium offline habit &amp; task tracker. All data stays on your device.">
+<meta name="description" content="Premium habit &amp; task tracker. Works offline, and syncs across your devices when you sign in.">
 <meta name="theme-color" content="#0A0C11">
 <meta name="color-scheme" content="dark light">
 <meta name="mobile-web-app-capable" content="yes">
@@ -438,6 +438,22 @@ a{color:var(--accent2)}
 .tswipe.sw .trow{transition:none}
 .tswipe.snap .trow{transition:transform .22s var(--ease)}
 
+/* ================= ACCOUNT, SYNC, ADMIN ================= */
+.gbtn{background:#fff;color:#1f1f1f;border-color:#dadce0;font-weight:600}
+.gbtn:hover{background:#f6f8fc;color:#1f1f1f}
+.gbtn svg{width:18px;height:18px;flex:0 0 18px}
+.banner.sync{flex-wrap:wrap;background:linear-gradient(135deg,rgba(77,166,255,.14),rgba(124,92,255,.08));border-color:rgba(77,166,255,.3)}
+.syncline{display:flex;align-items:center;gap:8px;width:100%;padding:10px 11px 2px;color:var(--muted);font-size:12px;text-align:left}
+.syncline i{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:0 0 7px}
+.syncline.ok i{background:var(--good)} .syncline.syncing i{background:var(--info)}
+.syncline.offline i{background:var(--warn)} .syncline.error i{background:var(--bad)}
+#cloudPill{display:none}
+.urow .av{width:36px;height:36px;flex:0 0 36px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:rgba(var(--accentRGB),.18)}
+.urow b,.urow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.urow .r{text-align:right;flex:0 0 auto}
+.urow .r b{display:block;font-size:13px;font-weight:600}
+.urow .r span{display:block;font-size:12px;color:var(--muted)}
+
 /* view slides in the direction you swiped */
 @keyframes slideL{from{opacity:0;transform:translateX(22px)}to{opacity:1;transform:none}}
 @keyframes slideR{from{opacity:0;transform:translateX(-22px)}to{opacity:1;transform:none}}
@@ -471,6 +487,8 @@ a{color:var(--accent2)}
 
 @media (max-width:900px){
   .sidebar{display:none}
+  #cloudPill:has(.offline,.error){display:block;flex:0 0 auto}
+  #cloudPill .syncline{padding:6px 11px;border-radius:99px;background:var(--card2);border:1px solid var(--line);white-space:nowrap}
   .content{padding:14px 14px calc(96px + var(--sab))}
   .topbar{padding:10px 14px;padding-top:calc(10px + var(--sat));min-height:56px}
   .topbar h1{font-size:17.5px}
@@ -634,11 +652,13 @@ a{color:var(--accent2)}
     </div>
     <nav class="nav" id="nav"></nav>
     <div class="sidefoot" id="sidefoot"></div>
+    <div id="cloudFoot"></div>
   </aside>
   <main>
     <div class="topbar">
       <div style="min-width:0"><h1 id="tbTitle">Today</h1><div class="sub" id="tbSub"></div></div>
       <div class="sp"></div>
+      <div id="cloudPill"></div>
       <div id="tbActions" style="display:flex;gap:8px;align-items:center"></div>
     </div>
     <div class="content" id="content"></div>
@@ -653,9 +673,27 @@ a{color:var(--accent2)}
 <script>
 "use strict";
 /* =========================================================
-   MOMENTUM — offline habit + task tracker (single file)
-   All data lives in this browser's localStorage. No network.
+   MOMENTUM — habit + task tracker that works offline (single file)
+   Data lives in this browser's localStorage, and is synced to the
+   person's own account when they sign in with Google.
    ========================================================= */
+/* =========================================================
+   FIREBASE SETTINGS  (Google sign-in + database)
+   Paste the values from Firebase console > Project settings > Your apps.
+   These are public by design: they only say which project to talk to.
+   Access is decided by firestore.rules. Never put a service-account
+   key or any other private key in this file.
+   Left empty, Momentum runs exactly as before, on this device only.
+   ========================================================= */
+const FIREBASE = {
+  apiKey: 'AIzaSyAJArGnc6qMyh6G8gdDFJD4dl9Mwzx2oGM',
+  authDomain: 'momentum-b0193.firebaseapp.com',
+  projectId: 'momentum-b0193',
+  appId: '1:777126307934:web:939bb03c96444a549daccf'
+};
+const FIREBASE_SDK = '13.5.1';
+const CLOUD_ON = !!(FIREBASE.apiKey && FIREBASE.projectId) && /^https?:$/.test(location.protocol);
+
 /* older phone browsers */
 if(typeof structuredClone !== 'function'){
   window.structuredClone = o => JSON.parse(JSON.stringify(o));
@@ -688,6 +726,7 @@ const P = {
   reset:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
   target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.3"/>',
+  users:'<circle cx="9" cy="8" r="3.6"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.6 3.6 0 0 1 0 6.6M18.2 14.2a6.5 6.5 0 0 1 3.3 5.8"/>',
   grid:'<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>'
 };
 const ic = (n,w) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(w||2)+'" stroke-linecap="round" stroke-linejoin="round">'+(P[n]||'')+'</svg>';
@@ -740,8 +779,8 @@ const clamp = (n,a,b) => Math.max(a, Math.min(b,n));
 
 /* =========================================================
    LOCAL STORAGE LAYER
-   Every byte of this app lives in this browser's localStorage.
-   Nothing is ever sent anywhere. This layer makes that safe:
+   The app reads and writes this browser's localStorage, signed in or not.
+   This layer makes that safe:
      · probes storage up-front, falls back to memory if blocked
      · normalises + migrates whatever it reads back
      · keeps a rolling daily backup it can self-heal from
@@ -792,7 +831,9 @@ let bootNotice = '';      // shown once after boot if something needed saying
 let storageError = false; // true after a failed write, until one succeeds
 
 /* Repair anything missing or malformed, so an old or hand-edited backup
-   can never crash a render. */
+   can never crash a render. Ids, times and moods go into the page as they are,
+   so anything that could carry markup is refused here. */
+const plain = s => !/[<>"'&]/.test(String(s));
 function normalize(d){
   const s = Object.assign(structuredClone(DEFAULTS), d || {});
   s.settings = Object.assign(structuredClone(DEFAULTS.settings), (d && d.settings) || {});
@@ -803,7 +844,7 @@ function normalize(d){
   if(!s.logs  || typeof s.logs  !== 'object') s.logs  = {};
   if(!s.notes || typeof s.notes !== 'object') s.notes = {};
 
-  s.habits = s.habits.filter(h => h && h.id && h.name).map(h => {
+  s.habits = s.habits.filter(h => h && h.id && h.name && plain(h.id)).map(h => {
     const f = (h.freq && typeof h.freq === 'object') ? h.freq : { t:'daily' };
     if(!['daily','days','weekly'].includes(f.t)) f.t = 'daily';
     if(f.t === 'days' && !Array.isArray(f.days)) f.days = [1,2,3,4,5];
@@ -812,11 +853,12 @@ function normalize(d){
       unit:'', reminder:'', note:'', created:TODAY(), archived:false }, h,
       { freq:f, target: Math.max(1, parseInt(h.target) || 1), archived: !!h.archived });
   });
-  s.tasks = s.tasks.filter(t => t && t.id && t.title).map(t =>
+  s.tasks = s.tasks.filter(t => t && t.id && t.title && plain(t.id)).map(t =>
     Object.assign({ notes:'', due:'', pri:2, tag:'', done:false, doneAt:'', created:TODAY(), sub:[] }, t,
       { sub: Array.isArray(t.sub) ? t.sub.filter(x => x && typeof x.t === 'string') : [],
         pri: [1,2,3].includes(t.pri) ? t.pri : 2, done: !!t.done }));
   s.focus = s.focus.filter(f => f && f.date && f.min > 0);
+  s.focus.forEach(f => { f.min = Number(f.min); if(!plain(f.at)) f.at = ''; });
   Object.keys(s.logs).forEach(id => {
     if(!s.habits.some(h => h.id === id)) { delete s.logs[id]; return; }   // orphaned logs
     const o = s.logs[id];
@@ -825,7 +867,8 @@ function normalize(d){
   });
   Object.keys(s.notes).forEach(k => {
     const n = s.notes[k];
-    if(!n || typeof n !== 'object' || (!n.text && !n.mood)) delete s.notes[k];
+    if(!n || typeof n !== 'object' || (!n.text && !n.mood) || !plain(k)){ delete s.notes[k]; return; }
+    n.text = String(n.text || ''); n.mood = plain(n.mood) ? n.mood || '' : '';
   });
   s.settings.weekStart = [0,1,6].includes(s.settings.weekStart) ? s.settings.weekStart : 1;
   if(!COLORS.some(c => c.id === s.settings.accent)) s.settings.accent = 'violet';
@@ -860,9 +903,11 @@ let saveTimer = null, lastBackupDay = DB.getItem(BAKKEY + '.date') || '';
 function save(now){
   clearTimeout(saveTimer);
   const write = () => {
-    const json = JSON.stringify(S);
+    const mark = cloudTag(), json = JSON.stringify(S);
+    const put = () => { DB.setItem(KEY, json); cloud.raw = json; cloud.mark = mark; };
     try{
-      DB.setItem(KEY, json);
+      /* an idle window must not put its copy back over what another one saved */
+      if(mark !== cloud.mark || !DB.getItem(KEY)) put();
       if(storageError){ storageError = false; toast('Saving again — storage recovered', 'ok'); }
       if(DB.ok && lastBackupDay !== TODAY()){          // one rolling snapshot per day
         try{ DB.setItem(BAKKEY, json); DB.setItem(BAKKEY + '.date', TODAY()); lastBackupDay = TODAY(); }catch(_){}
@@ -870,13 +915,14 @@ function save(now){
     }catch(e){
       try{                                             // reclaim the backup slot and retry once
         DB.removeItem(BAKKEY); DB.removeItem(KEY + '.corrupt');
-        DB.setItem(KEY, json);
+        put();
         lastBackupDay = '';
       }catch(_){
         if(!storageError) toast('Storage is full — export a backup and clear old data', 'err');
         storageError = true;
       }
     }
+    cloudDirty();
   };
   if(now) write(); else saveTimer = setTimeout(write, 220);
 }
@@ -884,7 +930,7 @@ function save(now){
 function flush(){ if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; save(true); } }
 function storageBytes(){
   let n = 0;
-  try{ [KEY, UIKEY, BAKKEY].forEach(k => { const v = DB.getItem(k); if(v) n += v.length; }); }
+  try{ [KEY, UIKEY, BAKKEY, BASEKEY].forEach(k => { const v = DB.getItem(k); if(v) n += v.length; }); }
   catch(e){ try{ n = JSON.stringify(S).length; }catch(_){} }
   return n;
 }
@@ -1071,6 +1117,7 @@ function renderNav(){
   const ps = perfectStreak();
   el('sidefoot').innerHTML =
     '<div class="streakbox"><div class="f">'+(ps>0?'🔥':'🌱')+'</div><div><b>'+ps+' day'+(ps===1?'':'s')+'</b><span>'+(ps>0?'Perfect-day streak':'Start your streak today')+'</span></div></div>';
+  paintSync();
 
   const tabs = ['today','habits','tasks','stats'];
   let t = '';
@@ -1080,11 +1127,12 @@ function renderNav(){
     if(id === 'tasks'){ const n = openTasksToday(); if(n) badge = '<span class="badge">'+n+'</span>'; }
     t += '<button data-act="go" data-v="'+id+'" class="'+(V===id?'on':'')+'">'+ic(v.icon)+badge+'<span>'+v.name+'</span></button>';
   });
-  t += '<button data-act="more" class="'+(['journal','focus','settings'].includes(V)?'on':'')+'">'+ic('more')+'<span>More</span></button>';
+  t += '<button data-act="more" class="'+(['journal','focus','settings','admin'].includes(V)?'on':'')+'">'+ic('more')+'<span>More</span></button>';
   el('tabbar').innerHTML = t;
 }
 
 function render(){
+  cloud.stale = false;
   renderNav();
   const v = VIEWS.find(x => x.id === V);
   el('tbTitle').textContent = v.name;
@@ -1095,19 +1143,20 @@ function render(){
     stats:    'Your progress at a glance',
     journal:  'Reflect on your day',
     focus:    'Deep work sessions',
-    settings: 'Everything stays on this device'
+    settings: cloud.user ? 'Synced with ' + cloud.user.email : 'Everything stays on this device',
+    admin:    'Who is using Momentum'
   };
   el('tbSub').textContent = parts[V] || '';
   el('tbActions').innerHTML = topActions();
   const body = {
     today: viewToday, habits: viewHabits, tasks: viewTasks,
-    stats: viewStats, journal: viewJournal, focus: viewFocus, settings: viewSettings
+    stats: viewStats, journal: viewJournal, focus: viewFocus, settings: viewSettings, admin: viewAdmin
   }[V]();
   const c = el('content'), sc = c.scrollTop;
   /* Only a real view change animates. Re-rendering after every tick used to
      replay the fade, which made a one-tap toggle feel like a page reload. */
   const arrived = V !== lastPainted;
-  c.innerHTML = '<div class="wrap' + (arrived ? ' view ' + slideDir : '') + '">' + storageBanner() + body + '</div>';
+  c.innerHTML = '<div class="wrap' + (arrived ? ' view ' + slideDir : '') + '">' + storageBanner() + cloudBanner() + body + '</div>';
   slideDir = '';
   c.scrollTop = resetScroll ? 0 : sc;
   resetScroll = false;
@@ -1130,7 +1179,7 @@ function topActions(){
 /* ---------- shared bits ---------- */
 function storageBanner(){
   let h = '';
-  if(!DB.ok || storageError){
+  if((!DB.ok && !cloud.user) || storageError){
     const full = storageError;
     h += '<div class="banner"><div class="bi">'+(full?'💾':'⚠️')+'</div><div style="flex:1;min-width:0">'
       + '<b>'+(full ? 'Storage is full — recent changes may not be saved' : 'Nothing is being saved on this device')+'</b>'
@@ -1443,8 +1492,8 @@ function saveHabit(){
   if(!draft.name){ toast('Give your habit a name', 'err'); const n = el('fName'); if(n) n.focus(); return; }
   if(draft.freq.t === 'days' && !(draft.freq.days||[]).length){ toast('Pick at least one day', 'err'); return; }
   if(draft.id){
-    const i = S.habits.findIndex(x => x.id === draft.id);
-    S.habits[i] = Object.assign(S.habits[i], draft);
+    const h = S.habits.find(x => x.id === draft.id);
+    if(h) Object.assign(h, draft); else S.habits.push(draft);
     toast('Habit updated', 'ok');
   } else {
     draft.id = uid(); draft.created = TODAY();
@@ -1595,8 +1644,8 @@ function saveTask(){
   pullTaskForm();
   if(!tdraft.title){ toast('Task needs a title','err'); return; }
   tdraft.sub = tdraft.sub.filter(s => s.t.trim());
-  const i = S.tasks.findIndex(x => x.id === tdraft.id);
-  S.tasks[i] = Object.assign(S.tasks[i], tdraft);
+  const t = S.tasks.find(x => x.id === tdraft.id);
+  if(t) Object.assign(t, tdraft); else S.tasks.unshift(tdraft);
   save(true); closeModal(); render(); toast('Task saved','ok');
 }
 
@@ -1835,7 +1884,8 @@ function beep(){
 function viewSettings(){
   const s = S.settings;
   const kb = (storageBytes()/1024).toFixed(1);
-  let h = '<div class="card" style="margin-bottom:16px"><div class="sect-h"><h2>Personal</h2></div>'
+  let h = '<div id="cloudCard">' + cloudCard() + '</div>'
+    + '<div class="card" style="margin-bottom:16px"><div class="sect-h"><h2>Personal</h2></div>'
     + '<div class="field"><label>Your name (used in greetings)</label><input class="inp" id="sName" value="'+esc(s.name)+'" placeholder="Sujit"></div>'
     + '<div class="field" style="margin-bottom:0"><label>Week starts on</label><select class="inp" id="sWeek">'
       + [1,0,6].map(i => '<option value="'+i+'" '+(s.weekStart===i?'selected':'')+'>'+DAYN[i]+'</option>').join('')+'</select></div></div>';
@@ -1864,7 +1914,9 @@ function viewSettings(){
     + '<span class="c" style="'+(DB.ok?'color:var(--good)':'color:var(--bad)')+'">'+(DB.ok ? (storageError ? 'full' : 'working') : 'unavailable')+'</span></div>'
     + '<div class="mini" style="line-height:1.6">'
       + (DB.ok
-        ? 'Everything — habits, every logged day, tasks, journal entries and focus sessions — is written straight to this browser\'s local storage on this device. It is saved the instant you tap, again when you leave the page, and every 15 seconds while you work. No account, no server, no network request.'
+        ? 'Everything — habits, every logged day, tasks, journal entries and focus sessions — is written straight to this browser\'s local storage on this device. It is saved the instant you tap, again when you leave the page, and every 15 seconds while you work. '
+          + (cloud.user ? 'It is then copied to your account, so it is also safe if this device is lost.'
+            : CLOUD_ON ? 'Sign in above to keep a copy in your own account too.' : 'No account, no server, no network request.')
         : '<b style="color:var(--bad)">Not saving.</b> ' + esc(DB.reason) + '. Momentum is running from memory only — export a backup before closing this tab.')
     + '</div>'
     + '<div class="meter"><i style="width:'+(Math.max(1.5,pctUsed*100)).toFixed(1)+'%"></i></div>'
@@ -1875,8 +1927,11 @@ function viewSettings(){
     + '</div>';
 
   h += '<div class="card" style="margin-bottom:16px"><div class="sect-h"><h2>Your data</h2><span class="c">'+kb+' KB</span></div>'
-    + '<div class="mini" style="margin-bottom:14px;line-height:1.6">Clearing the browser\'s site data erases everything, so export a backup now and then. '
-    + 'To move to your phone, copy this file across and import the backup.</div>'
+    + '<div class="mini" style="margin-bottom:14px;line-height:1.6">'
+      + (cloud.user ? 'Your account holds a copy of everything here. Sign in with the same Google account on another device to see it there. A backup file is still a good extra copy.'
+        : 'Clearing the browser\'s site data erases everything, so export a backup now and then. '
+          + (CLOUD_ON ? 'To use Momentum on another device, sign in above.' : 'To move to your phone, copy this file across and import the backup.'))
+    + '</div>'
     + '<div style="display:flex;gap:9px;flex-wrap:wrap">'
       + '<button class="btn" data-act="exportData">'+ic('down')+'Export backup</button>'
       + '<button class="btn" data-act="importData">'+ic('up')+'Import backup</button>'
@@ -1889,7 +1944,10 @@ function viewSettings(){
     + '<div class="srow"><div class="t"><b>Journal entries</b></div><b>'+Object.keys(S.notes).length+'</b></div></div>';
 
   h += '<div class="card"><div class="sect-h"><h2>Tips &amp; shortcuts</h2></div>'
-    + '<div class="srow"><div class="t"><b>Use it on your phone</b><span>Copy Momentum.html to your phone, open it in Chrome/Safari, then “Add to Home screen”. It runs full-screen and offline. Phone and laptop keep separate data — sync by exporting a backup and importing it on the other device.</span></div></div>'
+    + '<div class="srow"><div class="t"><b>Use it on your phone</b><span>'
+      + (CLOUD_ON ? 'Open this same web address in Chrome or Safari on your phone and sign in with the same Google account. “Add to Home screen” makes it run full-screen.'
+        : 'Copy Momentum.html to your phone, open it in Chrome/Safari, then “Add to Home screen”. It runs full-screen and offline. Phone and laptop keep separate data — sync by exporting a backup and importing it on the other device.')
+      + '</span></div></div>'
     + '<div class="srow"><div class="t"><b>Quick task syntax</b><span>Type <kbd>!1</kbd> for high priority, <kbd>#tag</kbd> for a tag, and <kbd>today</kbd> / <kbd>tomorrow</kbd> / <kbd>fri</kbd> / <kbd>in 3 days</kbd> for a due date.</span></div></div>'
     + '<div class="srow"><div class="t"><b>Keyboard</b><span><kbd>H</kbd> new habit · <kbd>T</kbd> new task · <kbd>1</kbd>–<kbd>7</kbd> switch views · <kbd>Esc</kbd> close</span></div></div>'
     + '<div class="srow"><div class="t"><b>Backfill a day</b><span>Open any habit and click the bars under “Last 14 days” to tick a day you forgot.</span></div></div>'
@@ -1995,9 +2053,10 @@ function importData(){
       try{
         const d = JSON.parse(r.result);
         if(!d || !Array.isArray(d.habits)) throw 0;
-        S = normalize(d);
-        save(true); applyTheme(); resetScroll = true; render();
-        toast('Backup restored — ' + S.habits.length + ' habits, ' + S.tasks.length + ' tasks', 'ok');
+        const next = normalize(d), what = next.habits.length + ' habits, ' + next.tasks.length + ' tasks';
+        const put = () => { replaceAll(next); toast('Backup restored — ' + what, 'ok'); };
+        if(cloud.user) ask('Replace everything in your account?', 'Your account, and every device signed in to it, will match this file: ' + what + '. Anything that is not in the file is removed.', 'Replace it', put);
+        else put();
       }catch(e){ toast('That file is not a Momentum backup', 'err'); }
       f.value = '';
     };
@@ -2051,7 +2110,8 @@ function flashControl(h, k){
 function moreSheet(){
   modal('<div class="mh"><h3>More</h3><button class="x" data-act="close">'+ic('x')+'</button></div>'
     + '<div class="mb" style="padding-bottom:8px">'
-    + ['journal','focus','settings'].map(id => { const v = VIEWS.find(x => x.id === id);
+    + VIEWS.filter(v => ['journal','focus','settings','admin'].includes(v.id)).map(v => {
+        const id = v.id;
         return '<button class="btn" style="width:100%;justify-content:flex-start;margin-bottom:9px;padding:14px 16px" data-act="go" data-v="'+id+'">'+ic(v.icon)+'<span style="font-size:15px">'+v.name+'</span></button>'; }).join('')
     + '<button class="btn" style="width:100%;justify-content:flex-start;padding:14px 16px" data-act="exportData">'+ic('down')+'<span style="font-size:15px">Export backup</span></button>'
     + '</div>');
@@ -2293,6 +2353,547 @@ document.addEventListener('scroll', e => {
 })();
 
 /* =========================================================
+   ACCOUNTS + CLOUD SYNC
+   This browser's copy is still the one the app reads and writes, so everything
+   keeps working offline. Signed in, it is merged with the account's copy:
+     · cloud.base is the last version both sides agreed on. Comparing against it
+       tells "added over there" from "deleted over here"
+     · with no base (first sign-in on a device) both sides are added together,
+       so nothing that was already on the device can be lost
+     · S.meta.base names the base S grew from; if they do not match, the base
+       is ignored and we fall back to adding together
+   ========================================================= */
+const CLOUD_V  = 1;            // raise this whenever normalize() or the stored shape changes
+const BASEKEY  = 'momentum.cloud.base';
+const LATERKEY = 'momentum.cloud.later';
+const CHUNK    = 250000;       // characters per document (Firestore's limit is 1 MiB)
+const cloud = {
+  fb:null, starting:false, user:null, state:'loading', note:'',
+  owner:'', base:'', baseId:'',
+  seen:'', before:'', past:[], own:false, raw:'', mark:'',
+  busy:null, next:null, timer:0, missed:'', stop:null, at:0, profileAt:0, asked:false, stale:false, cut:false,
+  users:null, usersAt:0, usersBusy:false, usersErr:''
+};
+
+/* ---------- comparing and merging ---------- */
+/* JSON with sorted keys, so equal data is always equal text */
+function canon(v){
+  if(Array.isArray(v)) return '[' + v.map(x => x === undefined ? 'null' : canon(x)).join(',') + ']';
+  if(v && typeof v === 'object')
+    return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+/* What the account stores: everything except what belongs to this browser alone */
+function cloudText(s){
+  const c = JSON.parse(JSON.stringify(s));
+  delete c.settings.notify;    // notification permission is per browser
+  delete c.meta.owner; delete c.meta.base; delete c.meta.prev;
+  Object.keys(c.logs).forEach(id => { if(!Object.keys(c.logs[id]).length) delete c.logs[id]; });
+  return canon(c);
+}
+const sameVal = (a,b) => a === b || (a !== undefined && b !== undefined && canon(a) === canon(b));
+
+/* Three-way merge of two objects. A change beats no change, an edit beats a
+   delete, and clash() settles the keys both sides changed. */
+function merge3(b, l, r, clash){
+  b = b || {}; l = l || {}; r = r || {};
+  const out = {};
+  new Set(Object.keys(l).concat(Object.keys(r))).forEach(k => {
+    const x = l[k], y = r[k];
+    const v = sameVal(x,y) ? x : sameVal(x,b[k]) ? y : sameVal(y,b[k]) ? x
+      : x === undefined ? y : y === undefined ? x : clash(b[k], x, y, k);
+    if(v !== undefined) out[k] = v;
+  });
+  return out;
+}
+/* The same for lists of things with ids, keeping the order the user chose */
+function mergeList(b, l, r, clash, key){
+  key = key || (x => x.id);
+  const ids = a => (a||[]).map(key), map = a => { const o = {}; (a||[]).forEach(x => { o[key(x)] = x; }); return o; };
+  const out = merge3(map(b), map(l), map(r), clash);
+  const B = ids(b), L = ids(l), R = ids(r), inB = new Set(B), inL = new Set(L);
+  const movedHere = B.filter(k => inL.has(k)).join() !== L.filter(k => inB.has(k)).join();
+  const second = movedHere ? R : L, order = [...new Set(movedHere ? L : R)], has = new Set(order);
+  second.forEach((k,i) => {
+    if(has.has(k)) return;
+    order.splice(i ? order.indexOf(second[i-1]) + 1 : 0, 0, k); has.add(k);
+  });
+  return order.filter(k => out[k] !== undefined).map(k => out[k]);
+}
+function joinText(x, y){ return x.includes(y) ? x : y.includes(x) ? y : y + '\n\n' + x; }
+
+/* b = last agreed version or null, l = this device, r = the account */
+function mergeState(b, l, r){
+  const first = !b; b = b || {};
+  const clash = (_, x, y, k) =>
+      k === 'created' ? (x < y ? x : y)
+    : k === 'done' && first ? true
+    : first && y !== '' && y !== null ? y : x;
+  const fields = (o, x, y) => merge3(o, x, y, clash);
+  const habits = mergeList(b.habits, l.habits, r.habits, fields);
+  const logs = merge3(b.logs, l.logs, r.logs, (o, x, y) => merge3(o, x, y, (_, m, n) => Math.max(m, n)));
+  /* a habit that only one side still has keeps that side's whole history */
+  const inL = new Set(l.habits.map(h => h.id)), inR = new Set(r.habits.map(h => h.id));
+  habits.forEach(h => {
+    const side = !inL.has(h.id) ? r : !inR.has(h.id) ? l : null;
+    if(side && side.logs[h.id]) logs[h.id] = side.logs[h.id];
+  });
+  return {
+    habits, logs,
+    tasks: mergeList(b.tasks, l.tasks, r.tasks, fields),
+    focus: mergeList(b.focus, l.focus, r.focus, fields, f => f.id || [f.date, f.at, f.min].join('|')),
+    notes: merge3(b.notes, l.notes, r.notes, (o, x, y) =>
+      merge3(o, x, y, (p, m, n, k) => k === 'text' ? joinText(m, n) : clash(p, m, n, k))),
+    /* first time together, a setting someone chose beats one that was never touched */
+    settings: merge3(b.settings, l.settings, r.settings, (o, x, y, k) => first && y === DEFAULTS.settings[k] ? x : clash(o, x, y, k)),
+    meta: merge3(b.meta, l.meta, r.meta, clash)
+  };
+}
+/* Phone and laptop kept separate copies until now, so one habit can exist twice
+   under different ids. Pair the ones set up identically so their history joins. */
+function twinIds(l, r){
+  const sig = h => { const f = h.freq, count = h.type === 'count';
+    return canon([String(h.name).trim().toLowerCase(), h.type, goalOf(h), count ? h.unit : '', h.archived,
+      f.t, f.t === 'days' ? f.days.slice().sort() : f.t === 'weekly' ? f.per : 0]); };
+  const inL = new Set(l.habits.map(h => h.id)), inR = new Set(r.habits.map(h => h.id)), map = {}, used = new Set();
+  l.habits.forEach(h => {
+    if(inR.has(h.id)) return;
+    const t = r.habits.find(x => !inL.has(x.id) && !used.has(x.id) && sig(x) === sig(h));
+    if(t){ map[h.id] = t.id; used.add(t.id); }
+  });
+  return map;
+}
+function renameIds(s, map){
+  const to = id => map[id] || id, logs = {};
+  s.habits.forEach(h => { h.id = to(h.id); });
+  Object.keys(s.logs).forEach(id => { logs[to(id)] = s.logs[id]; });
+  s.logs = logs;
+  s.focus.forEach(f => { if(f.habit) f.habit = to(f.habit); });
+  return s;
+}
+
+/* ---------- this browser's side ---------- */
+/* called by every save: stamps whose copy this is and what it grew from, and
+   returns a mark that only changes when there is something new to write */
+function cloudTag(){
+  if(cloud.owner) S.meta.owner = cloud.owner; else delete S.meta.owner;
+  if(cloud.baseId) S.meta.base = cloud.baseId; else delete S.meta.base;
+  const text = cloudText(S);
+  if(text !== cloud.seen){
+    cloud.before = cloud.seen; cloud.seen = text; cloud.own = true;
+    cloud.past = lineage([textId(cloud.before)], cloud.past);
+  }
+  S.meta.prev = cloud.past;
+  return [cloud.owner, S.settings.notify, text].join('\n');
+}
+function lineage(...lists){ return [...new Set([].concat(...lists.map(x => x || [])))].slice(0, 40); }
+function textId(s){
+  let a = 5381, b = 52711;
+  for(let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); a = Math.imul(a,33) ^ c; b = Math.imul(b,31) ^ c; }
+  return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36) + '.' + s.length.toString(36);
+}
+/* use the stored base if it is the one a copy says it grew from */
+function findBase(id){
+  const raw = DB.getItem(BASEKEY) || '', i = raw.indexOf('\n');
+  if(id && i > 0 && raw.slice(0,i) === id){ cloud.baseId = id; cloud.base = raw.slice(i+1); }
+}
+/* called when S was read from storage as a whole */
+function cloudAdopt(){
+  cloud.owner = S.meta.owner || '';
+  cloud.base = cloud.baseId = cloud.before = ''; findBase(S.meta.base);
+  cloud.seen = cloudText(S); cloud.past = lineage(S.meta.prev); cloud.own = false;
+}
+/* Take in what another window of this browser saved. meta.prev lists the
+   contents that copy grew from. If my last save is not among them, the two
+   crossed and mine was overwritten: then, and only then, put mine back in.
+   The window whose save is the one standing has nothing to do. */
+function takeIn(){
+  const raw = DB.getItem(KEY);
+  if(!raw || raw === cloud.raw) return;
+  grabJournal();
+  const theirs = normalize(JSON.parse(raw)), m = theirs.meta;
+  if(cloud.owner && (m.owner || '') !== cloud.owner){      // signed out over there, or someone else signed in
+    if(cloud.stop){ cloud.stop(); cloud.stop = null; }
+    clearTimeout(cloud.timer); cloud.timer = 0; cloud.user = null; showAdmin(false);
+    S = theirs; cloudAdopt(); cloud.raw = raw; cloud.mark = cloudTag();
+    applyTheme(); render(); return;
+  }
+  const mine = cloudText(S), text = cloudText(theirs), past = lineage(m.prev), saw = c => !!c && past.includes(textId(c));
+  const unsaved = mine !== cloud.seen, crossed = cloud.own && cloud.seen !== text && !saw(cloud.seen);
+  let next = text;
+  if(mine !== text && (unsaved || crossed)){
+    const agreed = !crossed ? cloud.seen : saw(cloud.before) ? cloud.before : m.base && m.base === cloud.baseId ? cloud.base : '';
+    next = cloudText(normalize(mergeState(agreed ? JSON.parse(agreed) : null, JSON.parse(mine), JSON.parse(text))));
+  }
+  if(mine !== next) S = normalize(JSON.parse(next));
+  S.settings.notify = theirs.settings.notify;
+  cloud.past = crossed ? lineage(past, [textId(mine)], cloud.past) : past;
+  cloud.owner = m.owner || ''; cloud.before = cloud.seen; cloud.seen = text; cloud.own = false; findBase(m.base);
+  cloud.raw = raw; cloud.mark = [cloud.owner, S.settings.notify, text].join('\n');
+  if(next !== text) save(true); else cloudDirty();         // that window may close before it has synced
+  if(mine !== next){ applyTheme(); cloudRepaint(); toast('Updated from another window', 'ok'); }
+}
+function keepBase(text, rev){
+  const fresh = cloud.baseId !== rev;
+  cloud.base = text; cloud.baseId = rev;
+  if(fresh) cloud.mark = '';                               // same content, new base: write it all the same
+  save(true);
+  if(fresh) try{ DB.setItem(BASEKEY, rev + '\n' + text); }catch(e){ DB.removeItem(BASEKEY); }
+}
+function dropCopies(){
+  [UIKEY, BAKKEY, BAKKEY + '.date', KEY + '.corrupt'].forEach(k => { try{ DB.removeItem(k); }catch(e){} });
+  lastBackupDay = '';
+}
+/* Import, restore and erase swap everything at once. Signed in, that is meant
+   for the account too. Signed out, forget the base, so that signing in later
+   adds the two together instead of deleting what this copy happens to lack. */
+function replaceAll(next){
+  S = next;
+  if(!cloud.user){ cloud.base = cloud.baseId = ''; DB.removeItem(BASEKEY); }
+  save(true); applyTheme(); resetScroll = true; render();
+}
+function eraseLocal(){
+  dropCopies(); storageError = false;
+  Object.assign(ui, { taskFilter:'today', habitCat:'all', showArchived:false, jDate:TODAY(), statRange:30, menu:null });
+  V = 'today';
+  replaceAll(structuredClone(DEFAULTS));
+}
+/* A browser can be shared. What the last person left here never goes into the
+   next person's account; anything of theirs not yet synced is set aside. */
+function cloudOwn(id){
+  const was = cloud.owner, aside = k => KEY + '.of.' + k;
+  if(was && was !== id){
+    if(cloudText(S) !== cloud.base) DB.setItem(aside(was), JSON.stringify(S));
+    dropCopies();
+    S = structuredClone(DEFAULTS); cloud.base = cloud.baseId = '';
+  }
+  cloud.owner = id;
+  const mine = DB.getItem(aside(id));
+  if(mine){
+    S = normalize(mergeState(null, JSON.parse(cloudText(S)), JSON.parse(cloudText(normalize(JSON.parse(mine))))));
+    cloud.base = cloud.baseId = '';
+  }
+  save(true);
+  if(mine && !storageError) DB.removeItem(aside(id));
+}
+
+/* ---------- talking to the account ---------- */
+async function cloudStart(){
+  if(!CLOUD_ON || cloud.fb || cloud.starting) return;
+  clearTimeout(cloud.timer); cloud.timer = 0;
+  cloud.starting = true;
+  try{
+    const sdk = n => import('https://www.gstatic.com/firebasejs/' + FIREBASE_SDK + '/firebase-' + n + '.js');
+    const [A, B, C] = await Promise.all([sdk('app'), sdk('auth'), sdk('firestore')]);
+    const app = A.initializeApp(FIREBASE);
+    cloud.fb = Object.assign({}, B, C, { auth:B.getAuth(app), db:C.getFirestore(app) });
+    cloud.fb.onAuthStateChanged(cloud.fb.auth, cloudUser);
+  }catch(e){
+    if(e && e.code) cloudState('error', 'Firebase did not start (' + e.code + ')');
+    else { cloudState('offline'); cloud.timer = setTimeout(cloudStart, 30000); }
+  }
+  cloud.starting = false;
+}
+function cloudUser(u){
+  if(cloud.stop){ cloud.stop(); cloud.stop = null; }
+  clearTimeout(cloud.timer);
+  Object.assign(cloud, { user:u, timer:0, missed:'', at:0, profileAt:0, asked:false, users:null, usersAt:0, usersErr:'' });
+  showAdmin(false);
+  if(u){
+    try{ cloudOwn(u.uid); }
+    catch(e){
+      cloud.user = null; cloud.fb.signOut(cloud.fb.auth);
+      toast('This browser is full, so the last person\'s unsynced data could not be set aside. They need to sign in first.', 'err');
+      return;
+    }
+    cloudSync();
+  } else cloudState('out');
+  applyTheme(); cloudRepaint();
+}
+async function cloudSignIn(){
+  const F = cloud.fb;
+  if(!F){ cloudStart(); toast('Still connecting — try again in a moment', 'err'); return; }
+  try{
+    const google = new F.GoogleAuthProvider();
+    google.setCustomParameters({ prompt:'select_account' });
+    await F.signInWithPopup(F.auth, google);
+  }catch(e){
+    const code = (e && e.code) || '';
+    if(code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+    const msg = {
+      'auth/popup-blocked': 'Your browser blocked the Google window — allow pop-ups for this site and try again',
+      'auth/network-request-failed': 'No connection — try again when you are online',
+      'auth/unauthorized-domain': 'This web address is not on the Firebase list of authorized domains yet',
+      'auth/operation-not-allowed': 'Google sign-in is not switched on in Firebase yet'
+    }[code] || 'Google sign-in did not work (' + (code || 'unknown error') + ')';
+    cloudState('out', msg); toast(msg, 'err');
+  }
+}
+async function cloudSignOut(anyway){
+  const F = cloud.fb; if(!F || !cloud.user) return;
+  if(!anyway){ toast('Saving your latest changes…'); await cloudSync(); }
+  const synced = cloudText(S) === cloud.base;
+  if(!synced && !anyway){
+    ask('Some changes are not synced yet', 'They have not reached your account. If you sign out now they stay on this device, and sync when you sign in here again.', 'Sign out', () => cloudSignOut(true));
+    return;
+  }
+  await F.signOut(F.auth);
+  cloud.user = null;
+  if(!synced){ toast('Signed out — unsynced changes are kept on this device'); return; }
+  cloud.owner = '';
+  clearInterval(T.tick); Object.assign(T, { running:false, left:T.total, habit:'' });
+  eraseLocal();
+  toast('Signed out — your data is safe in your account', 'ok');
+}
+function cloudQueue(ms){
+  if(!cloud.user || cloud.timer) return;
+  cloud.timer = setTimeout(() => {
+    cloud.timer = 0;
+    if(ms || cloudText(S) !== cloud.base) cloudSync();       // another window may have sent it already
+  }, ms || 3000);
+}
+/* called after every save */
+function cloudDirty(){ if(cloud.user && !cloud.busy && !cloud.timer && cloudText(S) !== cloud.base) cloudQueue(); }
+
+/* One sync at a time. Asking again during one gets you the one after it. */
+function cloudSync(){
+  if(!cloud.user) return Promise.resolve();
+  if(cloud.busy) return cloud.next || (cloud.next = cloud.busy.then(() => { cloud.next = null; return cloudSync(); }));
+  clearTimeout(cloud.timer); cloud.timer = 0;
+  return cloud.busy = oneWindow(() => cloudRun(cloud.user, cloud.fb)).then(wait => {
+    cloud.busy = null;
+    if(wait) cloudQueue(wait); else cloudDirty();
+  });
+}
+/* With several windows open, one syncs at a time, from the newest saved copy.
+   A window the phone put to sleep mid-sync is waited for 10 seconds, no more. */
+async function oneWindow(run){
+  const start = () => {
+    try{ takeIn(); }catch(e){}
+    return run();
+  };
+  if(!navigator.locks) return start();
+  const wait = new AbortController(), limit = setTimeout(() => wait.abort(), 10000);
+  try{
+    return await navigator.locks.request('momentum-sync', { signal:wait.signal }, () => { clearTimeout(limit); return start(); });
+  }catch(e){ return start(); }
+}
+/* Resolves to how long to wait before another try, or 0 when all is well */
+async function cloudRun(u, F){
+  const part = id => F.doc(F.db, 'users', u.uid, 'data', id);
+  const firstTime = !cloud.base, mine = () => cloud.user && cloud.user.uid === u.uid && cloud.owner === u.uid;
+  if(!mine()) return 0;
+  cloudState('syncing');
+  try{
+    if(navigator.onLine === false) throw { code:'unavailable' };
+    grabJournal();
+    const start = cloudText(S), base = cloud.base ? JSON.parse(cloud.base) : null;
+    const work = F.runTransaction(F.db, async tx => {
+      const snap = await tx.get(part('head')), head = snap.exists() ? snap.data() : null;
+      if(head && head.v > CLOUD_V) throw { code:'outdated' };
+      let remote = head ? head.json : '';
+      for(let i = 1; head && i < head.parts; i++){
+        const p = (await tx.get(part('p' + i))).data();
+        if(!p || p.rev !== head.rev) throw { code:'aborted' };      // caught mid-write, try again
+        remote += p.json;
+      }
+      let text = start, twins = {};
+      if(head){
+        const ours = JSON.parse(start), theirs = JSON.parse(remote);
+        if(!base) twins = twinIds(ours, theirs);
+        text = cloudText(normalize(mergeState(base, renameIds(ours, twins), theirs)));
+        if(text === remote) return { text, twins, rev:head.rev };
+      }
+      const rev = uid(), list = chunks(text);
+      list.forEach((json,i) => tx.set(part(i ? 'p' + i : 'head'),
+        i ? { rev, json } : { v:CLOUD_V, rev, parts:list.length, json, at:F.serverTimestamp() }));
+      for(let i = list.length; head && i < head.parts; i++) tx.delete(part('p' + i));
+      return { text, twins, rev };
+    });
+    const done = await Promise.race([work, new Promise((_, no) => setTimeout(() => no({ code:'unavailable' }), 30000))]);
+    if(!mine()) return 0;
+
+    /* bring in the result, keeping anything tapped or typed while we waited */
+    grabJournal();
+    const now = cloudText(S), old = s => renameIds(JSON.parse(s), done.twins);
+    const next = now === start ? done.text : cloudText(normalize(mergeState(old(start), old(now), JSON.parse(done.text))));
+    const changed = next !== now;
+    if(changed){
+      const notify = S.settings.notify;
+      S = normalize(JSON.parse(next)); S.settings.notify = notify;
+      T.habit = done.twins[T.habit] || T.habit;
+    }
+    keepBase(done.text, done.rev);
+    cloud.at = Date.now(); cloudState('ok');
+    if(changed){ applyTheme(); cloudRepaint(); }
+    if(firstTime) toast('This device is now synced with your account', 'ok');
+    else if(cloud.cut) toast('Back online — everything is synced', 'ok');
+    cloud.cut = false;
+    if(!cloud.stop) cloudListen(u, F, part('head'));
+    cloudProfile(u, F); adminAsk(u, F);
+    const missed = cloud.missed && cloud.missed !== cloud.baseId; cloud.missed = '';
+    return missed ? 500 : 0;
+  }catch(e){
+    if(!mine()) return 0;
+    const code = (e && e.code) || '';
+    if(code === 'aborted') return 1500;
+    if(code === 'outdated'){ cloudState('error', 'Momentum has been updated. Reload this page to keep syncing.'); return 600000; }
+    if(['unavailable','deadline-exceeded','cancelled'].includes(code)){ cloud.cut = true; cloudState('offline'); }
+    else cloudState('error', {
+      'permission-denied': 'The database refused access. Check that firestore.rules is published in Firebase.',
+      'resource-exhausted': 'The free daily limit is used up. Syncing starts again by itself tomorrow.',
+      'not-found': 'The Firestore database has not been created in Firebase yet.'
+    }[code] || 'Sync failed (' + (code || (e && e.message) || 'unknown error') + ')');
+    return code === 'resource-exhausted' ? 600000 : 30000;
+  }
+}
+function chunks(text){
+  const out = [];
+  for(let i = 0; i < text.length;){
+    let end = Math.min(i + CHUNK, text.length);
+    if(end < text.length && /[\uD800-\uDBFF]/.test(text[end-1])) end--;      // never cut an emoji in half
+    out.push(text.slice(i, end)); i = end;
+  }
+  return out;
+}
+/* hear about changes made on other devices */
+function cloudListen(u, F, head){
+  cloud.stop = F.onSnapshot(head, d => {
+    if(!d.exists() || d.metadata.hasPendingWrites || d.data().rev === cloud.baseId) return;
+    if(cloud.busy) cloud.missed = d.data().rev; else cloudSync();
+  }, () => { cloud.stop = null; });
+}
+/* the only thing the admin page shows: who you are, when you were here, how many */
+function cloudProfile(u, F){
+  if(Date.now() - cloud.profileAt < 600000) return;
+  cloud.profileAt = Date.now();
+  F.setDoc(F.doc(F.db, 'users', u.uid), {
+    name: (u.displayName || '').slice(0,100), email: u.email || '',
+    joined: F.Timestamp.fromDate(new Date(u.metadata.creationTime)), seen: F.serverTimestamp(),
+    habits: activeHabits().length, tasks: S.tasks.filter(t => !t.done).length
+  }).catch(() => { cloud.profileAt = 0; });
+}
+function cloudWake(){
+  if(!CLOUD_ON) return;
+  if(!cloud.fb) cloudStart();
+  else if(cloud.timer || Date.now() - cloud.at > 60000) cloudSync();
+}
+
+/* ---------- keeping the page in step ---------- */
+/* text typed into the journal is saved after a pause; take it in right now */
+function grabJournal(){
+  const t = el('jText');
+  if(t && t.value !== ((S.notes[ui.jDate] || {}).text || '')) jSave();
+}
+/* Show what came in without pulling the page out from under someone typing:
+   only the field itself is updated, and the rest follows when they leave it. */
+function cloudRepaint(){
+  const a = document.activeElement;
+  if(a && document.hasFocus() && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && el('content').contains(a)){
+    cloud.stale = true;
+    const v = a.id === 'jText' ? ((S.notes[ui.jDate] || {}).text || '') : a.id === 'sName' ? S.settings.name : a.value;
+    if(a.value !== v){ const p = a.selectionStart; a.value = v; a.setSelectionRange(p, p); }
+    return;
+  }
+  const typed = el('qaTitle') && { t:el('qaTitle').value, d:el('qaDue').value };
+  render();
+  if(typed && typed.t && el('qaTitle')){ el('qaTitle').value = typed.t; el('qaDue').value = typed.d; }
+}
+function cloudState(state, note){
+  cloud.state = state; cloud.note = note || '';
+  const card = el('cloudCard');
+  if(card) card.innerHTML = cloudCard();
+  paintSync();
+}
+function agoText(d){
+  const min = Math.floor((Date.now() - d) / 60000);
+  return min < 2 ? 'just now' : min < 60 ? min + ' min ago' : min < 720 ? Math.floor(min/60) + ' h ago' : fmtDay(dk(d));
+}
+const GOOGLE = '<svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.5 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M47 24.6c0-1.6-.2-3.1-.4-4.6H24v9h12.9c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 7.2-10.4 7.2-17.6z"/><path fill="#FBBC05" d="M10.5 28.6a14.5 14.5 0 0 1 0-9.2l-8-6.2a24 24 0 0 0 0 21.6l8-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-8 6.2C6.5 42.6 14.6 48 24 48z"/></svg>';
+const googleBtn = () => '<button class="btn gbtn" data-act="signIn">' + GOOGLE + 'Continue with Google</button>';
+
+function paintSync(){ el('cloudFoot').innerHTML = el('cloudPill').innerHTML = cloudFoot(); }
+function cloudFoot(){
+  if(!CLOUD_ON) return '';
+  const s = cloud.state, t = s === 'loading' ? 'Connecting…' : s === 'offline' ? 'Offline — saved here'
+    : !cloud.user ? 'Sign in to sync' : s === 'syncing' ? 'Syncing…' : s === 'error' ? 'Sync problem' : 'Synced';
+  return '<button class="syncline ' + (cloud.user || s === 'offline' ? s : '') + '" data-act="go" data-v="settings"><i></i>' + t + '</button>';
+}
+function cloudCard(){
+  if(!CLOUD_ON) return '';
+  const u = cloud.user, s = cloud.state, mini = t => '<div class="mini" style="line-height:1.6;margin-bottom:12px">' + t + '</div>';
+  let h = '<div class="card" style="margin-bottom:16px"><div class="sect-h"><h2>Account &amp; sync</h2></div>';
+  if(u){
+    const line = s === 'syncing' ? 'Syncing…' : s === 'offline' ? 'Offline. Changes are saved on this device and sync when you are back online.'
+      : s === 'error' ? esc(cloud.note) : 'Synced ' + agoText(new Date(cloud.at));
+    return h + '<div class="srow"><div class="t"><b>' + esc(u.displayName || u.email) + '</b><span>' + esc(u.email) + '</span>'
+      + '<span style="color:var(' + (s === 'error' ? '--bad' : s === 'ok' ? '--good' : '--muted') + ')">' + line + '</span></div></div>'
+      + '<div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-act="syncNow">' + ic('reset') + 'Sync now</button>'
+      + '<button class="btn" data-act="signOut">Sign out</button></div></div>';
+  }
+  if(s === 'loading') return h + mini('Connecting…') + '</div>';
+  if(s === 'offline') return h + mini('Google cannot be reached right now. Everything is saved on this device, and you can sign in when you are back online.') + '</div>';
+  if(s === 'error') return h + mini('<b style="color:var(--bad)">' + esc(cloud.note) + '</b>') + '</div>';
+  return h + mini('Sign in to keep your habits, tasks and journal safe in your own account and see them on every device. What is already on this device is added to your account.')
+    + (cloud.note ? mini('<b style="color:var(--bad)">' + esc(cloud.note) + '</b>') : '') + googleBtn()
+    + '<div class="mini" style="line-height:1.6;margin-top:12px">' + PRIVACY + '</div></div>';
+}
+const PRIVACY = 'The admin page shows your name, email, when you last used Momentum, and how many habits and tasks you have. It never shows what is in them, or your journal.';
+function cloudBanner(){
+  if(!CLOUD_ON || cloud.user || cloud.state !== 'out' || V === 'settings' || DB.getItem(LATERKEY) === TODAY()) return '';
+  return '<div class="banner sync"><div class="bi">☁️</div><div style="flex:1;min-width:180px">'
+    + '<b>' + (cloud.owner ? 'Sign in again to keep syncing' : 'Keep your data safe and on every device') + '</b>'
+    + '<span>Everything already on this device is added to your account. Nothing is lost.</span></div>'
+    + googleBtn() + '<button class="btn sm ghost" data-act="cloudLater">Not now</button></div>';
+}
+
+/* ---------- admin: who is using Momentum ---------- */
+function showAdmin(on){
+  const i = VIEWS.findIndex(v => v.id === 'admin');
+  if(on && i < 0) VIEWS.push({ id:'admin', name:'Users', icon:'users', grp:'System' });
+  if(!on && i >= 0){ VIEWS.splice(i, 1); if(V === 'admin') V = 'settings'; }
+}
+/* The menu entry is only a convenience: the database itself refuses this list
+   to anyone who has no document under admins/. */
+function adminAsk(u, F){
+  if(cloud.asked) return;
+  cloud.asked = true;
+  F.getDoc(F.doc(F.db, 'admins', u.uid)).then(d => {
+    if(cloud.user === u && d.exists()){ showAdmin(true); cloudRepaint(); }
+  }).catch(() => { cloud.asked = false; });
+}
+async function adminLoad(){
+  const F = cloud.fb, u = cloud.user; if(!u || cloud.usersBusy) return;
+  cloud.usersBusy = true; cloud.usersErr = '';
+  const day = t => t && t.toDate ? t.toDate() : new Date(0);
+  try{
+    const all = await F.getDocs(F.collection(F.db, 'users'));
+    if(cloud.user === u) cloud.users = all.docs.map(d => { const x = d.data();
+      return { id:d.id, name:x.name, email:x.email, joined:day(x.joined), seen:day(x.seen), habits:x.habits|0, tasks:x.tasks|0 };
+    }).sort((a,b) => b.seen - a.seen);
+  }catch(e){ cloud.usersErr = 'The list could not be loaded (' + ((e && e.code) || 'unknown error') + ').'; }
+  cloud.usersBusy = false; cloud.usersAt = Date.now();
+  if(V === 'admin') render();
+}
+function viewAdmin(){
+  if(Date.now() - cloud.usersAt > 60000) adminLoad();
+  const list = cloud.users || [], from = n => addD(today0(), 1 - n), num = n => cloud.users ? n : '…';
+  let h = '<div class="tiles" style="margin-bottom:18px">'
+    + tile('👥', num(list.length), 'Total users')
+    + tile('🟢', num(list.filter(u => u.seen >= from(1)).length), 'Active today')
+    + tile('📅', num(list.filter(u => u.seen >= from(7)).length), 'Active in 7 days')
+    + tile('🌱', num(list.filter(u => u.joined >= from(30)).length), 'Joined in 30 days') + '</div>';
+  h += '<div class="sect-h"><h2>Users</h2><span class="c">' + num(list.length) + '</span><div class="sp"></div>'
+    + '<button class="btn sm" data-act="adminReload">' + ic('reset') + (cloud.usersBusy ? 'Loading…' : 'Refresh') + '</button></div>';
+  h += '<div class="card">' + (cloud.usersErr ? '<div class="mini" style="color:var(--bad)">' + esc(cloud.usersErr) + '</div>' : '')
+    + list.map(u => '<div class="srow urow"><div class="av">' + esc(([...(u.name || u.email || '?')][0]).toUpperCase()) + '</div>'
+      + '<div class="t"><b>' + esc(u.name || u.email) + (cloud.user && u.id === cloud.user.uid ? ' (you)' : '') + '</b><span>' + esc(u.email) + '</span></div>'
+      + '<div class="r"><b>' + esc(agoText(u.seen)) + '</b><span>' + u.habits + ' habit' + (u.habits === 1 ? '' : 's') + ' · ' + u.tasks + ' open task' + (u.tasks === 1 ? '' : 's') + '</span></div></div>').join('')
+    + '<div class="mini" style="padding-top:12px;line-height:1.6">This counts people who have signed in with Google. Anyone still using Momentum without signing in is not included.</div></div>';
+  return h;
+}
+
+/* =========================================================
    EVENTS
    ========================================================= */
 let resetScroll = false;
@@ -2407,22 +3008,28 @@ document.addEventListener('click', e => {
       const bak = DB.getItem(BAKKEY);
       if(!bak){ toast('No automatic backup stored yet', 'err'); break; }
       const when = DB.getItem(BAKKEY + '.date') || 'an earlier day';
-      ask('Restore the automatic backup?', 'This replaces everything currently in the app with the copy saved on ' + esc(when) + '. Anything logged since then is lost — export a backup first if you are unsure.', 'Restore it', () => {
+      ask('Restore the automatic backup?', 'This replaces everything currently in the app' + (cloud.user ? ', on this device and in your account,' : '') + ' with the copy saved on ' + esc(when) + '. Anything logged since then is lost — export a backup first if you are unsure.', 'Restore it', () => {
         try{
-          S = normalize(JSON.parse(bak));
+          const next = normalize(JSON.parse(bak));
           lastBackupDay = '';                       // let today write a fresh snapshot
-          save(true); applyTheme(); resetScroll = true; render();
+          replaceAll(next);
           toast('Restored the backup from ' + when, 'ok');
         }catch(e){ toast('That backup could not be read', 'err'); }
       });
       break; }
     case 'copyData': copyJSON(); break;
-    case 'resetData': ask('Erase everything?', 'All habits, logs, tasks, journal entries and focus sessions on this device will be deleted. This cannot be undone — export a backup first.', 'Erase everything', () => {
-      S = structuredClone(DEFAULTS);
-      [UIKEY, BAKKEY, BAKKEY + '.date', KEY + '.corrupt'].forEach(k => { try{ DB.removeItem(k); }catch(e){} });
-      lastBackupDay = ''; storageError = false;
-      Object.assign(ui, { taskFilter:'today', habitCat:'all', showArchived:false, jDate:TODAY(), statRange:30, menu:null });
-      save(true); applyTheme(); resetScroll = true; go('today'); toast('All data erased'); }); break;
+    case 'resetData':
+      if(cloud.user && !cloud.base){ toast('Still syncing — try again in a moment', 'err'); break; }
+      ask('Erase everything?', 'All habits, logs, tasks, journal entries and focus sessions '
+        + (cloud.user ? 'will be deleted from this device, from your account, and from every other device signed in to it.' : 'on this device will be deleted.')
+        + ' This cannot be undone — export a backup first.', 'Erase everything', () => { eraseLocal(); toast('All data erased'); }); break;
+
+    /* account */
+    case 'signIn': cloudSignIn(); break;
+    case 'signOut': ask('Sign out?', 'Your data stays in your account and comes back when you sign in again. It is removed from this device.', 'Sign out', () => cloudSignOut()); break;
+    case 'syncNow': cloudSync(); break;
+    case 'cloudLater': DB.setItem(LATERKEY, TODAY()); render(); break;
+    case 'adminReload': cloud.usersAt = 0; render(); break;
   }
 });
 document.addEventListener('keydown', e => {
@@ -2453,8 +3060,20 @@ document.addEventListener('input', e => {
 function commit(){ try{ jSave(); flush(); save(true); saveSession(true); }catch(e){} }
 window.addEventListener('beforeunload', commit);
 window.addEventListener('pagehide', commit);
-document.addEventListener('visibilitychange', () => { if(document.hidden) commit(); });
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden){ cloudWake(); return; }
+  commit();
+  if(cloud.timer) cloudSync();          // send what is waiting before the phone suspends the tab
+});
 window.addEventListener('blur', commit);
+window.addEventListener('online', () => { cloud.at = 0; cloudWake(); });
+window.addEventListener('offline', () => {
+  if(!cloud.user) return;
+  cloud.cut = true; cloudState('offline');
+  toast('No internet — changes are saved here and sync by themselves later');
+});
+/* give a tap on a button time to land before repainting what was held back */
+document.addEventListener('focusout', () => setTimeout(() => { if(cloud.stale) cloudRepaint(); }, 400));
 
 /* Rotating the phone flips the mobile-only layout branches, so repaint. */
 let lastMobile = null;
@@ -2465,14 +3084,10 @@ addEventListener('resize', () => {
 
 /* Two windows open on the same machine? Keep them in step. */
 window.addEventListener('storage', e => {
-  if(!e || e.key !== KEY || !e.newValue) return;
-  try{
-    const incoming = normalize(JSON.parse(e.newValue));
-    if(JSON.stringify(incoming) === JSON.stringify(S)) return;
-    S = incoming; applyTheme(); render();
-    toast('Updated from another window', 'ok');
-  }catch(err){}
+  if(e && e.key === KEY) try{ takeIn(); }catch(err){}
 });
+/* a page brought back by the Back button was asleep and missed those */
+window.addEventListener('pageshow', e => { if(e.persisted) try{ takeIn(); }catch(err){} });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if(S.settings.theme === 'system'){ applyTheme(); render(); } });
 
 /* reminders + day rollover */
@@ -2501,6 +3116,7 @@ setInterval(() => {
     icons:[{ src:ICON, sizes:'any', type:'image/svg+xml', purpose:'any' }] };
   try{ el('manifest').href = 'data:application/json,' + encodeURIComponent(JSON.stringify(man)); }catch(e){}
 
+  cloudAdopt();
   applyTheme();
   restoreSession();
   const list = todayList();
@@ -2521,6 +3137,9 @@ setInterval(() => {
   }
   /* belt and braces: a periodic commit means even a hard kill loses nothing */
   setInterval(() => { flush(); saveSession(true); }, 15000);
+  cloudStart();
+  /* lets the page itself open with no internet, see sw.js */
+  if(navigator.serviceWorker) navigator.serviceWorker.register('sw.js' + (CLOUD_ON ? '?sdk=' + FIREBASE_SDK : '')).catch(() => {});
 })();
 </script>
 </body>
